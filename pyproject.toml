@@ -46,6 +46,7 @@ build-backend = "poetry.core.masonry.api"
 mpp-solar = "mppsolar:main"
 mppsolar = "mppsolar:main"
 jkbms = "mppsolar:main"
+jkbms-continuous = "mppsolar.jkbms_continuous:main"
 
 [tool.black]
 line-length = 149

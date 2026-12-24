@@ -19,7 +19,7 @@ class jkBleDelegate(_DefaultDelegate):
     BLE delegate to deal with notifications (information) from the JKBMS device
     """
 
-    def __init__(self, jkbleio, protocol, record_type=None, expect_ack=False):
+    def __init__(self, jkbleio, protocol, record_type=None, expect_ack=False, on_record=None):
         super().__init__()
         # extra initialisation here
         self._jkbleio = jkbleio
@@ -29,6 +29,7 @@ class jkBleDelegate(_DefaultDelegate):
         self._protocol = protocol
         self._record_type = record_type
         self._expect_ack = expect_ack
+        self._on_record = on_record
         self.notificationData = bytearray()
         self.ack_received = False
         self.ack_status = None
@@ -103,6 +104,8 @@ class jkBleDelegate(_DefaultDelegate):
             self.ack_status = record[6] if len(record) > 6 else None
             if self._expect_ack:
                 self._jkbleio.record = bytearray(record)
+                if self._on_record is not None:
+                    self._on_record(bytes(record))
                 log.debug("ACK record complete")
             else:
                 log.debug("Ignoring ACK for query command")
@@ -118,4 +121,6 @@ class jkBleDelegate(_DefaultDelegate):
             return
 
         self._jkbleio.record = bytearray(record)
+        if self._on_record is not None:
+            self._on_record(bytes(record))
         log.debug("record complete")

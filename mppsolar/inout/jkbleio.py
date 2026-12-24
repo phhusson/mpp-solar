@@ -1,4 +1,5 @@
 """ mppsolar / inout / jkbleio.py """
+from collections import deque
 import logging
 import time
 
@@ -81,14 +82,14 @@ class JkBleIO(BaseIO):
         log.debug(f"Raw response {response}")
         return response
 
-    def ble_connect(self, mac=None, protocol=None, record_type=0x02, expect_ack=False):
+    def ble_connect(self, mac=None, protocol=None, record_type=0x02, expect_ack=False, on_record=None):
         """
         Connect to a BLE device with 'mac' address
         """
         self._device = None
         self._delegate = None
         # Intialise BLE device
-        delegate = jkBleDelegate(self, protocol, record_type, expect_ack)
+        delegate = jkBleDelegate(self, protocol, record_type, expect_ack, on_record=on_record)
         self._device = btle.Peripheral(None)
         self._device.withDelegate(delegate)
         # Connect to BLE Device
@@ -286,20 +287,16 @@ class JkBleIO(BaseIO):
             log.warning("Priming getInfo was not acknowledged; continuing anyway")
         return acked
 
-    def ble_get_data(self, command=None, command_name=None, expect_ack=False):
-        self.record = None
-
-        log.debug(f"Command: {command} ({command_name})")
-
-        if command is None:
-            return self.record
-
+    @staticmethod
+    def _infer_command_name(command, command_name=None):
         if command_name is None and isinstance(command, (bytes, bytearray)) and len(command) > 4:
             if command[4] == 0x97:
-                command_name = "getInfo"
-            elif command[4] == 0x96:
-                command_name = "getCellData"
+                return "getInfo"
+            if command[4] == 0x96:
+                return "getCellData"
+        return command_name
 
+    def _prepare_characteristics(self):
         # Get the device name (best effort)
         try:
             assigned_numbers = getattr(btle, "AssignedNumbers", None)
@@ -327,6 +324,18 @@ class JkBleIO(BaseIO):
         )
 
         self._enable_notifications(notify_char, serviceNotify, chars)
+        return write_char, notify_char, chars
+
+    def ble_get_data(self, command=None, command_name=None, expect_ack=False):
+        self.record = None
+
+        log.debug(f"Command: {command} ({command_name})")
+
+        if command is None:
+            return self.record
+
+        command_name = self._infer_command_name(command, command_name)
+        write_char, _, _ = self._prepare_characteristics()
 
         # Reset any notifications received during service discovery.
         self.record = None
@@ -361,3 +370,76 @@ class JkBleIO(BaseIO):
             expect_ack,
         )
         return None
+
+    def stream_records(
+        self,
+        command,
+        protocol,
+        command_name=None,
+        record_type=None,
+        expect_ack=False,
+        wait_timeout=1.0,
+        repoll_timeout=5.0,
+        should_stop=None,
+    ):
+        """
+        Connect once to the BLE device and yield complete frames continuously
+        without disconnecting/reconnecting between readings.
+        """
+        command_name = self._infer_command_name(command, command_name)
+        records = deque()
+
+        if not self.ble_connect(
+            self._device_path,
+            protocol,
+            record_type,
+            expect_ack,
+            on_record=records.append,
+        ):
+            raise ConnectionError(f"Failed to connect to {self._device_path}")
+
+        try:
+            write_char, _, _ = self._prepare_characteristics()
+
+            # Reset any notifications received during service discovery.
+            self.record = None
+            self._delegate.reset()
+            records.clear()
+
+            if command_name == "getCellData":
+                self._prime_device_info(write_char)
+                self.record = None
+                self._delegate.reset()
+                records.clear()
+                time.sleep(SETTLE_TIME)
+
+            self._write_command(command, write_char)
+            last_record_time = time.monotonic()
+
+            while should_stop is None or not should_stop():
+                # Let BLE disconnect/transport exceptions propagate so the caller can reconnect.
+                self._device.waitForNotifications(wait_timeout)
+
+                while records:
+                    if should_stop is not None and should_stop():
+                        break
+                    last_record_time = time.monotonic()
+                    yield records.popleft()[:300]
+
+                if should_stop is not None and should_stop():
+                    break
+
+                if (
+                    repoll_timeout is not None
+                    and repoll_timeout > 0
+                    and (time.monotonic() - last_record_time) >= repoll_timeout
+                ):
+                    log.debug(
+                        "No record received for %.1fs; re-sending %s on open connection",
+                        repoll_timeout,
+                        command_name,
+                    )
+                    self._write_command(command, write_char)
+                    last_record_time = time.monotonic()
+        finally:
+            self.ble_disconnect()
