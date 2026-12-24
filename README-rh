@@ -1,2 +1,11 @@
+Installation directe de 0:
+yum install gcc bluez-libs-devel glib2-devel uv
+uv tool install bluepy
+uv tool install 'mppsolar[ble] @ git+https://github.com/phhusson/mpp-solar.git'
+
+
+
+Si `git clone`:
 JK_BD4A8S4P
 uv run --with '.[ble]' jkbms -p XX:XX:XX:YY:YY:YY -c getCellData -P jk02_32
+
