@@ -1,0 +1,2 @@
+JK_BD4A8S4P
+uv run --with '.[ble]' jkbms -p XX:XX:XX:YY:YY:YY -c getCellData -P jk02_32
