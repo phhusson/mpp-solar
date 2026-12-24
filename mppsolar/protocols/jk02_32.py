@@ -139,7 +139,7 @@ NEW_COMMANDS = {
         "description": "Set cell over voltage protection",
         "help": " -- example setCellOVP3.65",
         "type": "SETTER",
-        "response_type": "POSITIONAL",
+        "response_type": "BLE_SETTER",
         "response": [
             ["ack", "Command execution", {"NAK": "Failed", "ACK": "Successful"}]
         ],

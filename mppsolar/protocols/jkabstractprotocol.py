@@ -9,6 +9,9 @@ log = logging.getLogger("jkAbstractProtocol")
 
 SOR = bytes.fromhex("55aaeb90")
 XSOR = b'\xaaU\x90\xeb'
+RESPONSE_FRAME_LENGTH = 300
+ACK_FRAME_LENGTH = 20
+ACK_RECORD_TYPE = 0xC8
 
 
 COMMANDS = {
@@ -151,8 +154,9 @@ class jkAbstractProtocol(AbstractProtocol):
             return responses
         if self._command_defn is not None and self._command_defn["response_type"] == "BLE_SETTER":
             log.debug("BLE_SETTER")
-            if response == b'\xaaU\x90\xeb\xc8\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00D':
-                responses.append(b"ACK")
+            if self.is_record_ack(response):
+                # ACK frames carry the status in byte 6: 0x01 accepted, 0x00 rejected.
+                responses.append(b"ACK" if len(response) > 6 and response[6] == 0x01 else b"NAK")
             else:
                 responses.append(b"(NAK\x73\x73\r")
             return responses
@@ -165,17 +169,40 @@ class jkAbstractProtocol(AbstractProtocol):
             return True
         return False
 
+    def is_record_ack(self, record):
+        """Return True if record starts with the 20 byte acknowledgement frame."""
+        return (
+            record.startswith(XSOR)
+            and len(record) > 4
+            and record[4] == ACK_RECORD_TYPE
+        )
+
+    def get_record_length(self, record):
+        if record.startswith(SOR):
+            return RESPONSE_FRAME_LENGTH
+        if record.startswith(XSOR):
+            return ACK_FRAME_LENGTH
+        return None
+
     def wipe_to_start(self, record):
-        sor_loc = max(record.find(SOR), record.find(XSOR))
-        if sor_loc == -1:
+        locations = [loc for loc in (record.find(SOR), record.find(XSOR)) if loc >= 0]
+        if not locations:
             log.debug("SOR not found in record")
-            return bytearray()
-        return record[sor_loc:]
+            return record[:0]
+        return record[min(locations):]
 
     def is_record_correct_type(self, record, type):
-        if len(record) < len(SOR):
+        if not record.startswith(SOR):
             return False
-        if record[len(SOR)] == int(type):
+        if len(record) <= len(SOR):
+            return False
+        if type is None:
+            return True
+        try:
+            expected_type = int(type)
+        except (TypeError, ValueError):
+            return False
+        if record[len(SOR)] == expected_type:
             log.debug(f"Record is type {type}")
             return True
         return False
@@ -183,15 +210,15 @@ class jkAbstractProtocol(AbstractProtocol):
     def is_record_complete(self, record):
         """"""
         # check record starts with 'SOR'
-        if not self.is_record_start(record):
+        expected_length = self.get_record_length(record)
+        if expected_length is None:
             log.debug("No SOR found in record looking for completeness")
             return False
-        # check that length one of the valid lengths (300, 320)
-        if len(record) == 300 or len(record) == 320 or len(record) == 20:
+        # check that length is the valid length for the frame type (300 or 20)
+        if len(record) == expected_length:
             # check the crc/checksum is correct for the record data
             crc = record[-1]
             calcCrc = crc8(record[:-1])
-            # print (crc, calcCrc)
             if crc == calcCrc:
                 log.debug("Record CRC is valid")
                 return True

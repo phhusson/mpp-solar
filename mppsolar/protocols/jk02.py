@@ -212,7 +212,7 @@ NEW_COMMANDS = {
         "description": "Set balancer start voltage",
         "help": " -- example setBalanceStart2.5",
         "type": "BLE_SETTER",
-        "response_type": "POSITIONAL",
+        "response_type": "BLE_SETTER",
         "response": [
             ["ack", "Command execution", {"NAK": "Failed", "ACK": "Successful"}]
         ],
