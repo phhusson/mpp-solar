@@ -1,12 +1,14 @@
 """Tests for JK BMS continuous BLE streaming and CLI helper."""
+
 from collections import deque
+import signal
 import tomllib
 import unittest
 from unittest import mock
 
 from mppsolar.inout.jkbledelegate import jkBleDelegate
 from mppsolar.inout.jkbleio import JkBleIO
-from mppsolar.jkbms_continuous import build_parser, run_continuous
+from mppsolar.jkbms_continuous import build_parser, main, run_continuous
 from mppsolar.protocols.jk02_32 import jk02_32
 from tests.unit.test_jkble import (
     ACK_FRAME,
@@ -78,8 +80,12 @@ class TestJkBleStream(unittest.TestCase):
             record = None
 
         receiver = Receiver()
-        delegate = jkBleDelegate(receiver, self.protocol, "2", False, on_record=seen.append)
-        delegate.handleNotification(0x05, AT_NOISE + INFO_FRAME + ACK_FRAME + self.cell_frame + self.cell_frame)
+        delegate = jkBleDelegate(
+            receiver, self.protocol, "2", False, on_record=seen.append
+        )
+        delegate.handleNotification(
+            0x05, AT_NOISE + INFO_FRAME + ACK_FRAME + self.cell_frame + self.cell_frame
+        )
         self.assertEqual(len(seen), 2)
         self.assertEqual(seen[0], self.cell_frame)
         self.assertEqual(seen[1], self.cell_frame)
@@ -104,11 +110,20 @@ class TestJkBleStream(unittest.TestCase):
         connect_calls = 0
         disconnect_calls = 0
 
-        def fake_connect(mac=None, protocol=None, record_type=0x02, expect_ack=False, on_record=None):
+        def fake_connect(
+            mac=None,
+            protocol=None,
+            record_type=0x02,
+            expect_ack=False,
+            on_record=None,
+            should_stop=None,
+        ):
             nonlocal connect_calls
             connect_calls += 1
             io._device = device
-            io._delegate = jkBleDelegate(io, protocol, record_type, expect_ack, on_record=on_record)
+            io._delegate = jkBleDelegate(
+                io, protocol, record_type, expect_ack, on_record=on_record
+            )
             device.withDelegate(io._delegate)
             return True
 
@@ -166,11 +181,20 @@ class TestJkBleStream(unittest.TestCase):
         connect_calls = 0
         disconnect_calls = 0
 
-        def fake_connect(mac=None, protocol=None, record_type=0x02, expect_ack=False, on_record=None):
+        def fake_connect(
+            mac=None,
+            protocol=None,
+            record_type=0x02,
+            expect_ack=False,
+            on_record=None,
+            should_stop=None,
+        ):
             nonlocal connect_calls
             connect_calls += 1
             io._device = device
-            io._delegate = jkBleDelegate(io, protocol, record_type, expect_ack, on_record=on_record)
+            io._delegate = jkBleDelegate(
+                io, protocol, record_type, expect_ack, on_record=on_record
+            )
             device.withDelegate(io._delegate)
             return True
 
@@ -184,8 +208,12 @@ class TestJkBleStream(unittest.TestCase):
         full_command = self.protocol.get_full_command("getCellData")
         received = []
         clock = iter([0.0, 0.0, 0.0, 2.0, 2.0, 2.0])
-        with mock.patch("mppsolar.inout.jkbleio.SETTLE_TIME", 0), mock.patch(
-            "mppsolar.inout.jkbleio.time.monotonic", side_effect=lambda: next(clock, 10.0)
+        with (
+            mock.patch("mppsolar.inout.jkbleio.SETTLE_TIME", 0),
+            mock.patch(
+                "mppsolar.inout.jkbleio.time.monotonic",
+                side_effect=lambda: next(clock, 10.0),
+            ),
         ):
             for rec in io.stream_records(
                 full_command,
@@ -220,9 +248,18 @@ class TestJkBleStream(unittest.TestCase):
         io = JkBleIO("c8:47:80:7a:65:f2")
         disconnect_calls = 0
 
-        def fake_connect(mac=None, protocol=None, record_type=0x02, expect_ack=False, on_record=None):
+        def fake_connect(
+            mac=None,
+            protocol=None,
+            record_type=0x02,
+            expect_ack=False,
+            on_record=None,
+            should_stop=None,
+        ):
             io._device = device
-            io._delegate = jkBleDelegate(io, protocol, record_type, expect_ack, on_record=on_record)
+            io._delegate = jkBleDelegate(
+                io, protocol, record_type, expect_ack, on_record=on_record
+            )
             device.withDelegate(io._delegate)
             return True
 
@@ -247,6 +284,68 @@ class TestJkBleStream(unittest.TestCase):
                 )
 
         self.assertEqual(disconnect_calls, 1)
+
+    def test_ble_connect_stops_when_should_stop_set(self):
+        attempts = 0
+        stop = {"requested": False}
+
+        class FailingPeripheral:
+            def __init__(self, _addr):
+                pass
+
+            def withDelegate(self, _delegate):
+                pass
+
+            def connect(self, _mac):
+                nonlocal attempts
+                attempts += 1
+                stop["requested"] = True
+                raise RuntimeError("connect failed")
+
+            def disconnect(self):
+                pass
+
+        fake_btle = mock.Mock(Peripheral=FailingPeripheral)
+        io = JkBleIO("c8:47:80:7a:65:f2")
+        io.maxConnectionAttempts = 3
+        with mock.patch("mppsolar.inout.jkbleio.btle", fake_btle):
+            connected = io.ble_connect(
+                "c8:47:80:7a:65:f2",
+                self.protocol,
+                "2",
+                False,
+                should_stop=lambda: stop["requested"],
+            )
+        self.assertFalse(connected)
+        self.assertEqual(attempts, 1)
+
+    def test_stream_records_returns_cleanly_when_connect_stopped(self):
+        io = JkBleIO("c8:47:80:7a:65:f2")
+        stop = {"requested": False}
+
+        def fake_connect(
+            mac=None,
+            protocol=None,
+            record_type=0x02,
+            expect_ack=False,
+            on_record=None,
+            should_stop=None,
+        ):
+            stop["requested"] = True
+            return False
+
+        io.ble_connect = fake_connect
+        full_command = self.protocol.get_full_command("getCellData")
+        records = list(
+            io.stream_records(
+                full_command,
+                self.protocol,
+                command_name="getCellData",
+                record_type="2",
+                should_stop=lambda: stop["requested"],
+            )
+        )
+        self.assertEqual(records, [])
 
 
 class TestRunContinuous(unittest.TestCase):
@@ -292,7 +391,9 @@ class TestRunContinuous(unittest.TestCase):
         io = FakeIO([self.cell_frame, self.cell_frame, self.cell_frame])
         out = RecordingOutput()
         times = iter([0.0, 2.0, 6.0])
-        with mock.patch("mppsolar.jkbms_continuous.time.monotonic", side_effect=lambda: next(times)):
+        with mock.patch(
+            "mppsolar.jkbms_continuous.time.monotonic", side_effect=lambda: next(times)
+        ):
             rc = run_continuous(
                 io=io,
                 protocol=self.protocol,
@@ -357,6 +458,36 @@ class TestRunContinuous(unittest.TestCase):
             data["tool"]["poetry"]["scripts"]["jkbms-continuous"],
             "mppsolar.jkbms_continuous:main",
         )
+
+    def test_second_sigint_raises_keyboard_interrupt(self):
+        handlers = {}
+
+        def fake_signal(sig, handler):
+            handlers[sig] = handler
+
+        def fake_run_continuous(**kwargs):
+            should_stop = kwargs["should_stop"]
+            self.assertFalse(should_stop())
+            handlers[signal.SIGINT](signal.SIGINT, None)
+            self.assertTrue(should_stop())
+            with self.assertRaises(KeyboardInterrupt):
+                handlers[signal.SIGINT](signal.SIGINT, None)
+            self.assertIs(handlers[signal.SIGINT], signal.SIG_DFL)
+            return 0
+
+        with (
+            mock.patch(
+                "mppsolar.jkbms_continuous.signal.signal", side_effect=fake_signal
+            ),
+            mock.patch(
+                "mppsolar.jkbms_continuous.run_continuous",
+                side_effect=fake_run_continuous,
+            ),
+            mock.patch("mppsolar.jkbms_continuous.mqtt_manager"),
+        ):
+            rc = main(["-p", "C8:47:80:7A:65:F2", "-P", "jk02_32"])
+
+        self.assertEqual(rc, 0)
 
 
 if __name__ == "__main__":

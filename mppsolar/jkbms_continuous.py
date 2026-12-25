@@ -1,4 +1,5 @@
 """Continuous BLE logger for JK BMS devices."""
+
 from argparse import ArgumentParser
 from datetime import datetime, timezone
 import logging
@@ -181,9 +182,18 @@ def build_parser():
         help="Output directory for Prometheus .prom files (default: /var/lib/node_exporter)",
         default="/var/lib/node_exporter",
     )
-    parser.add_argument("-v", "--version", action="store_true", help="Display the version")
-    parser.add_argument("-I", "--info", action="store_true", help="Enable Info and above level messages")
-    parser.add_argument("-D", "--debug", action="store_true", help="Enable Debug and above level messages")
+    parser.add_argument(
+        "-v", "--version", action="store_true", help="Display the version"
+    )
+    parser.add_argument(
+        "-I", "--info", action="store_true", help="Enable Info and above level messages"
+    )
+    parser.add_argument(
+        "-D",
+        "--debug",
+        action="store_true",
+        help="Enable Debug and above level messages",
+    )
     return parser
 
 
@@ -226,7 +236,11 @@ def run_continuous(
     command_defn = protocol.get_command_defn(command)
     full_command = protocol.get_full_command(command)
     if command_defn is None or full_command is None:
-        log.error("Command '%s' is not defined for protocol '%s'", command, protocol._protocol_id)
+        log.error(
+            "Command '%s' is not defined for protocol '%s'",
+            command,
+            protocol._protocol_id,
+        )
         return 1
 
     record_type = command_defn.get("record_type")
@@ -254,7 +268,11 @@ def run_continuous(
                     break
 
                 now = time.monotonic()
-                if interval > 0 and last_emit_time is not None and (now - last_emit_time) < interval:
+                if (
+                    interval > 0
+                    and last_emit_time is not None
+                    and (now - last_emit_time) < interval
+                ):
                     continue
 
                 # Ensure jkAbstractProtocol.get_responses() sees the active command definition.
@@ -336,7 +354,9 @@ def main(argv=None):
     stop = {"requested": False}
 
     def _handle_stop(signum, _frame):
-        log.info("Received signal %s, shutting down...", signum)
+        if stop["requested"]:
+            signal.signal(signum, signal.SIG_DFL)
+            raise KeyboardInterrupt
         stop["requested"] = True
 
     signal.signal(signal.SIGINT, _handle_stop)
@@ -350,7 +370,10 @@ def main(argv=None):
             "pass": args.mqttpass,
         }
     )
-    mqtt_broker.set("results_topic", args.mqtttopic if args.mqtttopic is not None else "jkbms-continuous")
+    mqtt_broker.set(
+        "results_topic",
+        args.mqtttopic if args.mqtttopic is not None else "jkbms-continuous",
+    )
     mqtt_broker.default_qos = 0
 
     output_kwargs = {

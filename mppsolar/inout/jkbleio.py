@@ -1,4 +1,5 @@
-""" mppsolar / inout / jkbleio.py """
+"""mppsolar / inout / jkbleio.py"""
+
 from collections import deque
 import logging
 import time
@@ -63,7 +64,9 @@ class JkBleIO(BaseIO):
                 or command_defn.get("response_type") == "BLE_SETTER"
             )
         )
-        log.debug(f"expected record type {record_type} for command {command} (expect_ack={expect_ack})")
+        log.debug(
+            f"expected record type {record_type} for command {command} (expect_ack={expect_ack})"
+        )
 
         # Connect to BLE device
         if self.ble_connect(self._device_path, protocol, record_type, expect_ack):
@@ -82,14 +85,24 @@ class JkBleIO(BaseIO):
         log.debug(f"Raw response {response}")
         return response
 
-    def ble_connect(self, mac=None, protocol=None, record_type=0x02, expect_ack=False, on_record=None):
+    def ble_connect(
+        self,
+        mac=None,
+        protocol=None,
+        record_type=0x02,
+        expect_ack=False,
+        on_record=None,
+        should_stop=None,
+    ):
         """
         Connect to a BLE device with 'mac' address
         """
         self._device = None
         self._delegate = None
         # Intialise BLE device
-        delegate = jkBleDelegate(self, protocol, record_type, expect_ack, on_record=on_record)
+        delegate = jkBleDelegate(
+            self, protocol, record_type, expect_ack, on_record=on_record
+        )
         self._device = btle.Peripheral(None)
         self._device.withDelegate(delegate)
         # Connect to BLE Device
@@ -97,9 +110,14 @@ class JkBleIO(BaseIO):
         attempts = 0
         log.info(f"Attempting to connect to {mac}")
         while not connected:
+            if should_stop is not None and should_stop():
+                log.info("Stopping BLE connection attempts due to shutdown request")
+                return False
             attempts += 1
             if attempts > self.maxConnectionAttempts:
-                log.warning(f"Cannot connect to mac {mac} - exceeded {attempts - 1} attempts")
+                log.warning(
+                    f"Cannot connect to mac {mac} - exceeded {attempts - 1} attempts"
+                )
                 return connected
             try:
                 self._device.connect(mac)
@@ -115,7 +133,9 @@ class JkBleIO(BaseIO):
             try:
                 self._device.setMTU(330)
             except Exception as e:
-                log.warning(f"Unable to set BLE MTU to 330 (continuing with default): {e}")
+                log.warning(
+                    f"Unable to set BLE MTU to 330 (continuing with default): {e}"
+                )
             self._delegate = delegate
             connected = True
         return connected
@@ -212,7 +232,10 @@ class JkBleIO(BaseIO):
         if not descriptors:
             # Older BLE modules (e.g. C8:47:8C...) have no CCCD and send
             # notifications without enabling them explicitly.
-            log.debug("No CCCD descriptor for notify characteristic handle 0x%02x", notify_handle)
+            log.debug(
+                "No CCCD descriptor for notify characteristic handle 0x%02x",
+                notify_handle,
+            )
             return
 
         cccd_value = b"\x01\x00" if props & PROP_NOTIFY else b"\x02\x00"
@@ -245,7 +268,9 @@ class JkBleIO(BaseIO):
 
     def _write_command(self, command, write_char):
         props = getattr(write_char, "properties", 0)
-        with_response = not bool(props & PROP_WRITE_NO_RESP) and bool(props & PROP_WRITE)
+        with_response = not bool(props & PROP_WRITE_NO_RESP) and bool(
+            props & PROP_WRITE
+        )
         log.debug(
             "Writing %d bytes to handle 0x%02x (withResponse=%s): %s",
             len(command),
@@ -282,14 +307,20 @@ class JkBleIO(BaseIO):
         self._write_command(GET_INFO_COMMAND, write_char)
         acked = self._wait_for(lambda: self._delegate.ack_received, ACK_TIMEOUT)
         if acked:
-            log.debug("Priming getInfo acknowledged (status=%s)", self._delegate.ack_status)
+            log.debug(
+                "Priming getInfo acknowledged (status=%s)", self._delegate.ack_status
+            )
         else:
             log.warning("Priming getInfo was not acknowledged; continuing anyway")
         return acked
 
     @staticmethod
     def _infer_command_name(command, command_name=None):
-        if command_name is None and isinstance(command, (bytes, bytearray)) and len(command) > 4:
+        if (
+            command_name is None
+            and isinstance(command, (bytes, bytearray))
+            and len(command) > 4
+        ):
             if command[4] == 0x97:
                 return "getInfo"
             if command[4] == 0x96:
@@ -395,7 +426,10 @@ class JkBleIO(BaseIO):
             record_type,
             expect_ack,
             on_record=records.append,
+            should_stop=should_stop,
         ):
+            if should_stop is not None and should_stop():
+                return
             raise ConnectionError(f"Failed to connect to {self._device_path}")
 
         try:
